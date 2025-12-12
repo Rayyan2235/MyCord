@@ -55,14 +55,30 @@ void* receive_messages_thread(void* arg) {
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
-
-    // parse arguments
+	setup_signal_handlers();
+    // parse arguements
+	if (process_args(argc, argv) < 0)
+        	return 1;
 
     // get username
+    	if (get_username() < 0)
+        	return 1;
 
     // create socket
+    	settings.socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+    	if (settings.socket_fd < 0) {
+        	fprintf(stderr, "Error: socket creation failed\n");
+        	return 1;
+    } 
 
     // connect to server
+	 if (connect(settings.socket_fd, (struct sockaddr*)&settings.server,
+                sizeof(settings.server)) < 0) {
+        fprintf(stderr, "Error: connection failed: %s\n", strerror(errno));
+        return 1;
+    }
+
+    settings.running = true;
 
     // create and send login message
 
