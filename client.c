@@ -81,14 +81,62 @@ int main(int argc, char *argv[]) {
     settings.running = true;
 
     // create and send login message
+	message_t login = {0};
+	login.type = htonl(LOGIN);
+    	strcpy(login.username, settings.username);
 
+    write(settings.socket_fd, &login, sizeof(login));
     // create and start receive messages thread
-
+	pthread_t recv_thread;
+    	pthread_create(&recv_thread, NULL, receive_messages_thread, NULL);
     // while some condition(s) are true
         // read a line from STDIN
         // do some error checking (handle EOF, EINTR, etc.)
         // send message to the server
-    
+    char *line = NULL;
+    size_t len = 0;
+
+    while (settings.running) {
+        ssize_t n = getline(&line, &len, stdin);
+
+        // Turns from  EOF to logout
+        if (n <= 0) {
+            message_t logout = {0};
+            logout.type = htonl(LOGOUT);
+            write(settings.socket_fd, &logout, sizeof(logout));
+            settings.running = false;
+            break;
+        }
+
+      // Removes newline
+        line[strcspn(line, "\n")] = 0;
+
+        // Validate 1–1023 characters
+        size_t L = strlen(line);
+        if (L == 0 || L > 1023) {
+            fprintf(stderr, "Error: invalid message length\n");
+            continue;
+        }
+
+        // This is a printable ASCII check
+        bool printable = true;
+        for (size_t i = 0; i < L; i++)
+            if (!isprint(line[i]))
+                printable = false;
+
+        if (!printable) {
+            fprintf(stderr, "Error: non-printable characters\n");
+            continue;
+        }
+
+        // Build MESSAGE_SEND
+        message_t msg = {0};
+        msg.type = htonl(MESSAGE_SEND);
+        strcpy(msg.message, line);
+
+        write(settings.socket_fd, &msg, sizeof(msg));
+    }
+
     // wait for the thread / clean up
 
     // cleanup and return
