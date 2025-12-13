@@ -45,7 +45,7 @@ static settings_t settings = {0};
 static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
-static settings_t settings = {0};
+
 
 int process_args(int argc, char *argv[]) {
     settings.server.sin_family = AF_INET;
@@ -92,7 +92,7 @@ int get_username() {
 
     pclose(fp);
     settings.username[strcspn(settings.username, "\n")] = '\0';
-    return 0
+    return 0;
 }
 
 void handle_signal(int signal) {
@@ -190,6 +190,13 @@ void* receive_messages_thread(void* arg) {
     }
 
     return NULL;
+}
+
+void cleanup() {
+    if (settings.socket_fd >= 0) {
+        close(settings.socket_fd);
+        settings.socket_fd = -1;
+    }
 }
 
 int main(int argc, char *argv[]) {
