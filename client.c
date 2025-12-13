@@ -92,11 +92,12 @@ int get_username() {
 
     pclose(fp);
     settings.username[strcspn(settings.username, "\n")] = '\0';
-    return 0;
+    return 0
 }
 
 void handle_signal(int signal) {
-    return;
+    (void)signal;
+    settings.running = false;
 }
 
 ssize_t perform_full_read(void *buf, size_t n) { //Provides a safe read where it avoidds partial read 
@@ -146,24 +147,28 @@ void* receive_messages_thread(void* arg) {
             strcpy(final_msg, msg.message);
 
             //If quiet mode is off thenn process mentions
-            if (!settings.quiet) {
-                char mention[64];
-                sprintf(mention, "@%s", settings.username);
+	    if (!settings.quiet) {
+		char mention[64];
+     		snprintf(mention, sizeof(mention), "@%s", settings.username);
 
-                char *loc = strstr(final_msg, mention);
-                if (loc) {
-                    char temp[2048];
-                    size_t prefix = loc - final_msg;
+    		char temp[2048];
+    		char *loc;
 
-                    // Insert bell + red highlight
-                    snprintf(temp, sizeof(temp), "%.*s\a%s%s%s%s",
-                             (int)prefix, final_msg,
-                             COLOR_RED, mention, COLOR_RESET,
-                             loc + strlen(mention));
+    		while ((loc = strstr(final_msg, mention)) != NULL) {
+        		size_t prefix = loc - final_msg;
 
-                    strcpy(final_msg, temp);
-                }
-            }
+        		snprintf(temp, sizeof(temp),
+                 		"%.*s\a%s%s%s%s",
+                 		(int)prefix,
+                 		final_msg,
+                 		COLOR_RED,
+                 		mention,
+                 		COLOR_RESET,
+                 		loc + strlen(mention));
+
+        snprintf(final_msg, sizeof(final_msg), "%s", temp);
+    }
+}
 
             // Print formatted user message
             printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
@@ -189,7 +194,13 @@ void* receive_messages_thread(void* arg) {
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
-	setup_signal_handlers();
+    settings.running = true;
+
+    struct sigaction sa = {0};
+    sa.sa_handler = handle_signal;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
     // parse arguements
 	if (process_args(argc, argv) < 0)
         	return 1;
@@ -218,11 +229,13 @@ int main(int argc, char *argv[]) {
 	message_t login = {0};
 	login.type = htonl(LOGIN);
     	strcpy(login.username, settings.username);
-
-    write(settings.socket_fd, &login, sizeof(login));
+	write(settings.socket_fd, &login, sizeof(login));
     // create and start receive messages thread
-	pthread_t recv_thread;
-    	pthread_create(&recv_thread, NULL, receive_messages_thread, NULL);
+    pthread_t recv_thread;
+    if (pthread_create(&recv_thread, NULL, receive_messages_thread, NULL) != 0) {
+        fprintf(stderr, "Error: failed to create receive thread\n");
+        return 1;
+    }
     // while some condition(s) are true
         // read a line from STDIN
         // do some error checking (handle EOF, EINTR, etc.)
