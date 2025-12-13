@@ -275,8 +275,11 @@ int main(int argc, char *argv[]) {
         // This is a printable ASCII check
         bool printable = true;
         for (size_t i = 0; i < L; i++)
-            if (!isprint(line[i]))
+            if (!isprint((unsigned char)line[i])) {
                 printable = false;
+		break
+	}
+}
 
         if (!printable) {
             fprintf(stderr, "Error: non-printable characters\n");
@@ -295,5 +298,6 @@ int main(int argc, char *argv[]) {
     pthread_join(recv_thread, NULL);
     // cleanup and return
     cleanup();
+    return 0;
 }
    
