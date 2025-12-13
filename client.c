@@ -48,11 +48,51 @@ static char* COLOR_RESET = "\033[0m";
 static settings_t settings = {0};
 
 int process_args(int argc, char *argv[]) {
-    return -1;
+    settings.server.sin_family = AF_INET;
+    settings.server.sin_port = htons(8080);
+    inet_pton(AF_INET, "127.0.0.1", &settings.server.sin_addr);
+    settings.quiet = false;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--help") == 0) {
+            printf("usage: ./client [--port PORT] [--ip IP] [--quiet]\n");
+            exit(0);
+        } else if (strcmp(argv[i], "--quiet") == 0) {
+            settings.quiet = true;
+        } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            settings.server.sin_port = htons(atoi(argv[++i]));
+        } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
+            if (inet_pton(AF_INET, argv[++i],
+                          &settings.server.sin_addr) != 1) {
+                fprintf(stderr, "Error: invalid IP\n");
+                return -1;
+            }
+        } else {
+            fprintf(stderr, "Error: invalid argument %s\n", argv[i]);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 int get_username() {
-    return -1;
+    char *user = getenv("USER");
+    if (user && strlen(user) > 0 && strlen(user) < 32) {
+        strcpy(settings.username, user);
+        return 0;
+    }
+
+    FILE *fp = popen("whoami", "r");
+    if (!fp) return -1;
+
+    if (!fgets(settings.username, sizeof(settings.username), fp)) {
+        pclose(fp);
+        return -1;
+    }
+
+    pclose(fp);
+    settings.username[strcspn(settings.username, "\n")] = '\0';
+    return 0;
 }
 
 void handle_signal(int signal) {
