@@ -12,6 +12,24 @@
 #include <ctype.h>
 #include <stdint.h>
 
+
+typedef enum {
+    LOGIN = 0,
+    LOGOUT = 1,
+    MESSAGE_SEND = 2,
+    MESSAGE_RECV = 10,
+    DISCONNECT = 12,
+    SYSTEM = 13
+} message_type_t;
+
+// This isthe message layout (1064 bytes total) 
+typedef struct __attribute__((packed)) {
+    uint32_t type;
+    uint32_t timestamp;
+    char username[32];
+    char message[1024];
+} message_t;
+
 // typedef enum MessageType { ... } message_type_t;
 // typedef struct __attribute__((packed)) Message { ... } message_t;
 typedef struct Settings {
@@ -21,6 +39,8 @@ typedef struct Settings {
     bool running;
     char username[32];
 } settings_t;
+
+static settings_t settings = {0};
 
 static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
