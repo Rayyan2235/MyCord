@@ -39,8 +39,14 @@ void handle_signal(int signal) {
     return;
 }
 
-ssize_t perform_full_read(void *buf, size_t n) {
-    return -1;
+ssize_t perform_full_read(void *buf, size_t n) { //Provides a safe read where it avoidds partial read 
+    size_t total = 0;
+    while (total < n) {
+        ssize_t r = read(settings.socket_fd, (char*)buf + total, n - total);
+        if (r <= 0) return r;
+        total += r;
+    }
+    return total;
 }
 
 void* receive_messages_thread(void* arg) {
@@ -51,6 +57,74 @@ void* receive_messages_thread(void* arg) {
             // for system types, print the message in gray with username SYSTEM
             // for disconnect types, print the reason in red with username DISCONNECT and exit
             // for anything else, print an error
+	while (settings.running) {
+        message_t msg;
+
+        // Reads an entire message struct from the socket
+        ssize_t r = perform_full_read(&msg, sizeof(msg));
+        if (r <= 0) {
+            settings.running = false;
+            break;
+        }
+
+        // Convert fields from network order 
+        msg.type = ntohl(msg.type);
+        msg.timestamp = ntohl(msg.timestamp);
+
+  
+        if (msg.type == MESSAGE_RECV) {
+            char timebuf[64];
+            time_t t = msg.timestamp;
+
+            // Format timestamp as YYYY-MM-DD HH:MM:SS
+            strftime(timebuf, sizeof(timebuf),
+                     "%Y-%m-%d %H:%M:%S",
+                     localtime(&t));
+
+            // Prepare the final printed message
+            char final_msg[2048];
+            strcpy(final_msg, msg.message);
+
+            //If quiet mode is off thenn process mentions
+            if (!settings.quiet) {
+                char mention[64];
+                sprintf(mention, "@%s", settings.username);
+
+                char *loc = strstr(final_msg, mention);
+                if (loc) {
+                    char temp[2048];
+                    size_t prefix = loc - final_msg;
+
+                    // Insert bell + red highlight
+                    snprintf(temp, sizeof(temp), "%.*s\a%s%s%s%s",
+                             (int)prefix, final_msg,
+                             COLOR_RED, mention, COLOR_RESET,
+                             loc + strlen(mention));
+
+                    strcpy(final_msg, temp);
+                }
+            }
+
+            // Print formatted user message
+            printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
+            fflush(stdout);
+        }
+
+        else if (msg.type == SYSTEM) {
+            printf("%s[SYSTEM] %s%s\n", COLOR_GRAY, msg.message, COLOR_RESET);
+            fflush(stdout);
+        }
+
+        // client must immediately stop sending when we disconnect
+        else if (msg.type == DISCONNECT) {
+            printf("%s[DISCONNECT] %s%s\n", COLOR_RED, msg.message, COLOR_RESET);
+            fflush(stdout);
+            settings.running = false;
+            break;
+        }
+    }
+
+    return NULL;
 }
 
 int main(int argc, char *argv[]) {
@@ -138,6 +212,8 @@ int main(int argc, char *argv[]) {
     }
 
     // wait for the thread / clean up
-
+    pthread_join(recv_thread, NULL);
     // cleanup and return
+    cleanup();
 }
+   
