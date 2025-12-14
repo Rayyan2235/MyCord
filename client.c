@@ -126,17 +126,11 @@ int get_username() {
     return 0;
 }
 
-void handle_signal(int signal) { // This should correct by always sending LOGOUT on SIGINT/SIGTERM
+void handle_signal(int signal) {
     (void)signal;
-
-    if (settings.socket_fd >= 0) {
-        message_t logout = {0};
-        logout.type = htonl(LOGOUT);
-        write(settings.socket_fd, &logout, sizeof(logout));
-    }
-
-    settings.running = false;
+    graceful_shutdown(1);
 }
+
 
 
 ssize_t perform_full_read(void *buf, size_t n) { //Provides a safe read where it avoidds partial read 
@@ -238,6 +232,46 @@ void cleanup() {
     }
 }
 
+// Validates a message before sending it to the server
+// Returns 0 if valid, -1 if invalid
+int validate_message(const char *line) {
+    size_t len = strlen(line);
+
+    // Must be between 1 and 1023 characters
+    if (len == 0 || len > 1023) {
+        fprintf(stderr, "Error: invalid message length\n");
+        return -1;
+    }
+
+    // Must contain only printable ASCII
+    for (size_t i = 0; i < len; i++) {
+        if (!isprint((unsigned char)line[i])) {
+            fprintf(stderr, "Error: non-printable characters\n");
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+// Cleanly shuts down the client
+// If send_logout is true, sends a LOGOUT message before closing
+void graceful_shutdown(int send_logout) {
+    if (send_logout && settings.socket_fd >= 0) {
+        message_t logout = {0};
+        logout.type = htonl(LOGOUT);
+        write(settings.socket_fd, &logout, sizeof(logout));
+    }
+
+    if (settings.socket_fd >= 0) {
+        close(settings.socket_fd);
+        settings.socket_fd = -1;
+    }
+
+    settings.running = false;
+}
+
+
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
     settings.running = true;
@@ -294,12 +328,10 @@ int main(int argc, char *argv[]) {
 
         // Turns from  EOF to logout
         if (n <= 0) {
-            message_t logout = {0};
-            logout.type = htonl(LOGOUT);
-            write(settings.socket_fd, &logout, sizeof(logout));
-            settings.running = false;
-            break;
-        }
+        graceful_shutdown(1);
+    break;
+}
+
 
       // Removes newline
         line[strcspn(line, "\n")] = 0;
@@ -320,10 +352,20 @@ int main(int argc, char *argv[]) {
 	}
 }
 
-        if (!printable) {
-            fprintf(stderr, "Error: non-printable characters\n");
-            break; // weren't able to reach this when calling values that exceed the limit
-        }
+        // Remove trailing newline
+line[strcspn(line, "\n")] = '\0';
+
+// Validate message
+if (validate_message(line) != 0) {
+    break;  // Important for piped input (EOF)
+}
+
+// Build MESSAGE_SEND
+message_t msg = {0};
+msg.type = htonl(MESSAGE_SEND);
+strcpy(msg.message, line);
+
+write(settings.socket_fd, &msg, sizeof(msg));
 
         // Build MESSAGE_SEND
         message_t msg = {0};
@@ -336,7 +378,7 @@ int main(int argc, char *argv[]) {
     // wait for the thread / clean up
     pthread_join(recv_thread, NULL);
     // cleanup and return
-    cleanup();
+    graceful_shutdown(0);
     return 0;
 }
    
