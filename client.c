@@ -22,13 +22,19 @@ typedef enum {
     SYSTEM = 13
 } message_type_t;
 
-// This isthe message layout (1064 bytes total) 
+// This is the message layout (1064 bytes total) 
 typedef struct __attribute__((packed)) {
     uint32_t type;
     uint32_t timestamp;
     char username[32];
     char message[1024];
 } message_t;
+
+// This is for calling domain
+static bool domain_specified = false;
+static bool ip_specified = false;
+static char domain_name[256];
+
 
 // typedef enum MessageType { ... } message_type_t;
 // typedef struct __attribute__((packed)) Message { ... } message_t;
@@ -55,23 +61,48 @@ int process_args(int argc, char *argv[]) {
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
-            printf("usage: ./client [--port PORT] [--ip IP] [--quiet]\n");
+            printf("usage: ./client [--port PORT] [--ip IP] [--domain DOMAIN] [--quiet]\n");
             exit(0);
-        } else if (strcmp(argv[i], "--quiet") == 0) {
+        }
+        else if (strcmp(argv[i], "--quiet") == 0) {
             settings.quiet = true;
-        } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+        }
+        else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             settings.server.sin_port = htons(atoi(argv[++i]));
-        } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
-            if (inet_pton(AF_INET, argv[++i],
-                          &settings.server.sin_addr) != 1) {
+        }
+        else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
+            ip_specified = true;
+            if (inet_pton(AF_INET, argv[++i], &settings.server.sin_addr) != 1) {
                 fprintf(stderr, "Error: invalid IP\n");
                 return -1;
             }
-        } else {
+        }
+        else if (strcmp(argv[i], "--domain") == 0 && i + 1 < argc) {
+            domain_specified = true;
+            strcpy(domain_name, argv[++i]);
+        }
+        else {
             fprintf(stderr, "Error: invalid argument %s\n", argv[i]);
             return -1;
         }
     }
+
+    if (ip_specified && domain_specified) {
+        fprintf(stderr, "Error: cannot specify both --ip and --domain\n");
+        return -1;
+    }
+
+    if (domain_specified) {
+        struct hostent *host = gethostbyname(domain_name);
+        if (!host || host->h_addrtype != AF_INET) {
+            fprintf(stderr, "Error: failed to resolve domain\n");
+            return -1;
+        }
+        memcpy(&settings.server.sin_addr,
+               host->h_addr_list[0],
+               sizeof(struct in_addr));
+    }
+
     return 0;
 }
 
