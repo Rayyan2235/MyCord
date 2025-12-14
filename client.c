@@ -126,10 +126,18 @@ int get_username() {
     return 0;
 }
 
-void handle_signal(int signal) {
+void handle_signal(int signal) { // This should correct by always sending LOGOUT on SIGINT/SIGTERM
     (void)signal;
+
+    if (settings.socket_fd >= 0) {
+        message_t logout = {0};
+        logout.type = htonl(LOGOUT);
+        write(settings.socket_fd, &logout, sizeof(logout));
+    }
+
     settings.running = false;
 }
+
 
 ssize_t perform_full_read(void *buf, size_t n) { //Provides a safe read where it avoidds partial read 
     size_t total = 0;
@@ -314,7 +322,7 @@ int main(int argc, char *argv[]) {
 
         if (!printable) {
             fprintf(stderr, "Error: non-printable characters\n");
-            continue;
+            break; // weren't able to reach this when calling values that exceed the limit
         }
 
         // Build MESSAGE_SEND
