@@ -230,7 +230,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    settings.running = true;
+    
 
     // create and send login message
 	message_t login = {0};
@@ -274,10 +274,10 @@ int main(int argc, char *argv[]) {
 
         // This is a printable ASCII check
         bool printable = true;
-        for (size_t i = 0; i < L; i++)
+        for (size_t i = 0; i < L; i++) {
             if (!isprint((unsigned char)line[i])) {
                 printable = false;
-		break
+		break;
 	}
 }
 
