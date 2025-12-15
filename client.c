@@ -325,19 +325,30 @@ void disable_raw_mode() {
 
 
 void tui_redraw() {
-    printf("\033[2J");  // clear screen
-    printf("\033[H");   // cursor to top
+    const int MAX_LINES = 15;  // safe fixed height
 
-    int start = tui_msg_count - tui_scroll - 20;
+    printf("\033[2J");   // clear screen
+    printf("\033[H");    // cursor home
+
+    int start = tui_msg_count - tui_scroll - MAX_LINES;
     if (start < 0) start = 0;
 
-    for (int i = start; i < tui_msg_count - tui_scroll; i++) {
-        printf("%s\n", tui_messages[i % MAX_MESSAGES]);
+    int end = tui_msg_count - tui_scroll;
+    if (end < 0) end = 0;
+
+    for (int i = start; i < end; i++) {
+        // Clear the entire line before printing
+        printf("\033[K");
+        printf("%.120s\n", tui_messages[i % MAX_MESSAGES]);
     }
 
-    printf("\n> %s", tui_input);
+    // Move cursor to bottom input area
+    printf("\033[K");
+    printf("\n> %.120s", tui_input);
+
     fflush(stdout);
 }
+
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
