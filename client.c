@@ -12,6 +12,19 @@
 #include <ctype.h>
 #include <stdint.h>
 
+//  TUI Additions
+static bool tui_enabled = false;
+
+#define MAX_MESSAGES 500
+#define MAX_INPUT 1024
+
+static char tui_messages[MAX_MESSAGES][2048];
+static int tui_msg_count = 0;
+static int tui_scroll = 0;
+
+static char tui_input[MAX_INPUT];
+static int tui_input_len = 0;
+
 
 typedef enum {
     LOGIN = 0,
@@ -81,6 +94,9 @@ int process_args(int argc, char *argv[]) {
             domain_specified = true;
             strcpy(domain_name, argv[++i]);
         }
+	else if (strcmp(argv[i], "--tui") == 0) {
+    		tui_enabled = true; // TUI
+}
         else {
             fprintf(stderr, "Error: invalid argument %s\n", argv[i]);
             return -1;
