@@ -220,18 +220,46 @@ void* receive_messages_thread(void* arg) {
 }
 
             // Print formatted user message
-            printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
-            fflush(stdout);
+            snprintf(tui_messages[tui_msg_count % MAX_MESSAGES],
+         sizeof(tui_messages[0]),"[%s] %s: %s",timebuf, msg.username, final_msg);
+		tui_msg_count++;
+
+		if (tui_enabled) {
+    			tui_redraw();
+			} else {
+    				printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
+}
         }
 
-        else if (msg.type == SYSTEM) {
-            printf("%s[SYSTEM] %s%s\n", COLOR_GRAY, msg.message, COLOR_RESET);
-            fflush(stdout);
-        }
+else if (msg.type == SYSTEM) {
+        snprintf(tui_messages[tui_msg_count % MAX_MESSAGES],
+         sizeof(tui_messages[0]),
+         "[SYSTEM] %s",
+         msg.message);
+	tui_msg_count++;
+
+if (tui_enabled) {
+    tui_redraw();
+} else {
+    printf("%s[SYSTEM] %s%s\n", COLOR_GRAY, msg.message, COLOR_RESET);
+	fflush(stdout);
+}
+}
+
 
         // client must immediately stop sending when we disconnect
         else if (msg.type == DISCONNECT) {
-            printf("%s[DISCONNECT] %s%s\n", COLOR_RED, msg.message, COLOR_RESET);
+            snprintf(tui_messages[tui_msg_count % MAX_MESSAGES],
+         sizeof(tui_messages[0]),
+         "[DISCONNECT] %s",
+         msg.message);
+tui_msg_count++;
+
+if (tui_enabled) {
+    tui_redraw();
+} else {
+    printf("%s[DISCONNECT] %s%s\n", COLOR_RED, msg.message, COLOR_RESET);
+}
             fflush(stdout);
             settings.running = false;
             break;
@@ -287,6 +315,29 @@ void graceful_shutdown(int send_logout) {
     settings.running = false;
 }
 
+void enable_raw_mode() {
+    system("stty raw -echo");
+}
+
+void disable_raw_mode() {
+    system("stty sane");
+}
+
+
+void tui_redraw() {
+    printf("\033[2J");  // clear screen
+    printf("\033[H");   // cursor to top
+
+    int start = tui_msg_count - tui_scroll - 20;
+    if (start < 0) start = 0;
+
+    for (int i = start; i < tui_msg_count - tui_scroll; i++) {
+        printf("%s\n", tui_messages[i]);
+    }
+
+    printf("\n> %s", tui_input);
+    fflush(stdout);
+}
 
 int main(int argc, char *argv[]) {
     // setup sigactions (ill-advised to use signal for this project, use sigaction with default (0) flags instead)
@@ -339,6 +390,49 @@ int main(int argc, char *argv[]) {
     char *line = NULL;
     size_t len = 0;
 
+    //Activates TUI mode
+    if (tui_enabled) {
+    enable_raw_mode();
+    tui_input_len = 0;
+    tui_input[0] = '\0';
+
+    while (settings.running) {
+        char c;
+        if (read(STDIN_FILENO, &c, 1) <= 0)
+            break;
+
+        if (c == '\n') {
+            tui_input[tui_input_len] = '\0';
+
+            if (validate_message(tui_input) == 0) {
+                message_t msg = {0};
+                msg.type = htonl(MESSAGE_SEND);
+                strcpy(msg.message, tui_input);
+                write(settings.socket_fd, &msg, sizeof(msg));
+            }
+
+            tui_input_len = 0;
+            tui_input[0] = '\0';
+        }
+        else if (c == 27) { // arrow keys
+            char seq[2];
+            read(STDIN_FILENO, seq, 2);
+            if (seq[1] == 'A') tui_scroll++;          // up
+            if (seq[1] == 'B' && tui_scroll > 0) tui_scroll--; // down
+        }
+        else if (tui_input_len < MAX_INPUT - 1) {
+            tui_input[tui_input_len++] = c;
+            tui_input[tui_input_len] = '\0';
+        }
+
+        tui_redraw();
+    }
+
+    disable_raw_mode();
+    graceful_shutdown(1);
+    return 0;
+}
+
     while (settings.running) {
         ssize_t n = getline(&line, &len, stdin);
 
@@ -375,13 +469,6 @@ int main(int argc, char *argv[]) {
 	if (validate_message(line) != 0) {
     		break;  // Important for piped input (EOF)
 }
-
-	// Build MESSAGE_SEND
-	message_t msg = {0};
-	msg.type = htonl(MESSAGE_SEND);
-	strcpy(msg.message, line);
-
-	write(settings.socket_fd, &msg, sizeof(msg));
 
         // Build MESSAGE_SEND
         message_t msg = {0};
