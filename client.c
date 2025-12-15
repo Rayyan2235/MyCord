@@ -332,7 +332,7 @@ void tui_redraw() {
     if (start < 0) start = 0;
 
     for (int i = start; i < tui_msg_count - tui_scroll; i++) {
-        printf("%s\n", tui_messages[i]);
+        printf("%s\n", tui_messages[i % MAX_MESSAGES]);
     }
 
     printf("\n> %s", tui_input);
@@ -395,7 +395,7 @@ int main(int argc, char *argv[]) {
     enable_raw_mode();
     tui_input_len = 0;
     tui_input[0] = '\0';
-
+    tui_redraw();
     while (settings.running) {
         char c;
         if (read(STDIN_FILENO, &c, 1) <= 0)
@@ -429,6 +429,7 @@ int main(int argc, char *argv[]) {
     }
 
     disable_raw_mode();
+    pthread_join(recv_thread, NULL);
     graceful_shutdown(1);
     return 0;
 }
