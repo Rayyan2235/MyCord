@@ -22,7 +22,7 @@ typedef enum {
     SYSTEM = 13
 } message_type_t;
 
-// This is the message layout (1064 bytes total) 
+// This is the message layout (1064 bytes total)
 typedef struct __attribute__((packed)) {
     uint32_t type;
     uint32_t timestamp;
@@ -353,19 +353,19 @@ int main(int argc, char *argv[]) {
 }
 
         // Remove trailing newline
-line[strcspn(line, "\n")] = '\0';
+	line[strcspn(line, "\n")] = '\0';
 
-// Validate message
-if (validate_message(line) != 0) {
-    break;  // Important for piped input (EOF)
+	// Validate message
+	if (validate_message(line) != 0) {
+    		break;  // Important for piped input (EOF)
 }
 
-// Build MESSAGE_SEND
-message_t msg = {0};
-msg.type = htonl(MESSAGE_SEND);
-strcpy(msg.message, line);
+	// Build MESSAGE_SEND
+	message_t msg = {0};
+	msg.type = htonl(MESSAGE_SEND);
+	strcpy(msg.message, line);
 
-write(settings.socket_fd, &msg, sizeof(msg));
+	write(settings.socket_fd, &msg, sizeof(msg));
 
         // Build MESSAGE_SEND
         message_t msg = {0};
