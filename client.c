@@ -24,7 +24,7 @@ static int tui_scroll = 0;
 
 static char tui_input[MAX_INPUT];
 static int tui_input_len = 0;
-
+static pthread_mutex_t tui_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef enum {
     LOGIN = 0,
@@ -65,6 +65,8 @@ static char* COLOR_RED = "\033[31m";
 static char* COLOR_GRAY = "\033[90m";
 static char* COLOR_RESET = "\033[0m";
 
+void graceful_shutdown(int send_logout);
+void tui_redraw(void);
 
 int process_args(int argc, char *argv[]) {
     settings.server.sin_family = AF_INET;
@@ -225,7 +227,9 @@ void* receive_messages_thread(void* arg) {
 		tui_msg_count++;
 
 		if (tui_enabled) {
-    			tui_redraw();
+    			pthread_mutex_lock(&tui_lock);
+tui_redraw();
+pthread_mutex_unlock(&tui_lock);
 			} else {
     				printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
 }
@@ -239,7 +243,9 @@ else if (msg.type == SYSTEM) {
 	tui_msg_count++;
 
 if (tui_enabled) {
-    tui_redraw();
+    pthread_mutex_lock(&tui_lock);
+tui_redraw();
+pthread_mutex_unlock(&tui_lock);
 } else {
     printf("%s[SYSTEM] %s%s\n", COLOR_GRAY, msg.message, COLOR_RESET);
 	fflush(stdout);
@@ -256,7 +262,9 @@ if (tui_enabled) {
 tui_msg_count++;
 
 if (tui_enabled) {
-    tui_redraw();
+    pthread_mutex_lock(&tui_lock);
+tui_redraw();
+pthread_mutex_unlock(&tui_lock);
 } else {
     printf("%s[DISCONNECT] %s%s\n", COLOR_RED, msg.message, COLOR_RESET);
 }
@@ -323,31 +331,48 @@ void disable_raw_mode() {
     system("stty sane");
 }
 
+// Clamp scroll value so it never goes out of bounds
+void tui_clamp_scroll() {
+    if (tui_scroll < 0)
+        tui_scroll = 0;
+
+    int max_scroll = tui_msg_count - 1;
+    if (max_scroll < 0)
+        max_scroll = 0;
+
+    if (tui_scroll > max_scroll)
+        tui_scroll = max_scroll;
+}
+
 
 void tui_redraw() {
-    const int MAX_LINES = 15;  // safe fixed height
+    const int MAX_LINES = 15;
+
+    tui_clamp_scroll();
 
     printf("\033[2J");   // clear screen
     printf("\033[H");    // cursor home
 
-    int start = tui_msg_count - tui_scroll - MAX_LINES;
-    if (start < 0) start = 0;
-
     int end = tui_msg_count - tui_scroll;
     if (end < 0) end = 0;
 
+    // don't display more than MAX_MESSAGES history in ring
+    int earliest = tui_msg_count - MAX_MESSAGES;
+    if (earliest < 0) earliest = 0;
+
+    int start = end - MAX_LINES;
+    if (start < earliest) start = earliest;
+
     for (int i = start; i < end; i++) {
-        // Clear the entire line before printing
-        printf("\033[K");
+        printf("\033[K"); // clear line
         printf("%.120s\n", tui_messages[i % MAX_MESSAGES]);
     }
 
-    // Move cursor to bottom input area
     printf("\033[K");
     printf("\n> %.120s", tui_input);
-
     fflush(stdout);
 }
+
 
 
 int main(int argc, char *argv[]) {
@@ -406,7 +431,9 @@ int main(int argc, char *argv[]) {
     enable_raw_mode();
     tui_input_len = 0;
     tui_input[0] = '\0';
-    tui_redraw();
+pthread_mutex_lock(&tui_lock);
+tui_redraw();
+pthread_mutex_unlock(&tui_lock);
     while (settings.running) {
         char c;
         if (read(STDIN_FILENO, &c, 1) <= 0)
