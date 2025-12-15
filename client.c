@@ -11,20 +11,32 @@
 #include <signal.h>
 #include <ctype.h>
 #include <stdint.h>
-
-//  TUI Additions
-static bool tui_enabled = false;
+#include <sys/ioctl.h>   // for ioctl(), TIOCGWINSZ, struct winsize
+#include <termios.h>    // for raw mode safety (future-proof)
 
 #define MAX_MESSAGES 500
 #define MAX_INPUT 1024
 
-static char tui_messages[MAX_MESSAGES][2048];
-static int tui_msg_count = 0;
-static int tui_scroll = 0;
 
-static char tui_input[MAX_INPUT];
-static int tui_input_len = 0;
-static pthread_mutex_t tui_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct termios orig_termios;
+
+void tui_enable_raw() {
+    tcgetattr(STDIN_FILENO, &orig_termios);
+
+    struct termios raw = orig_termios;
+    raw.c_lflag &= ~(ECHO | ICANON);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+    write(STDOUT_FILENO, "\033[?25l", 6); // hide cursor
+}
+
+void tui_disable_raw() {
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios);
+    write(STDOUT_FILENO, "\033[?25h", 6); // show cursor
+}
 
 typedef enum {
     LOGIN = 0,
@@ -225,14 +237,14 @@ void* receive_messages_thread(void* arg) {
             snprintf(tui_messages[tui_msg_count % MAX_MESSAGES],
          sizeof(tui_messages[0]),"[%s] %s: %s",timebuf, msg.username, final_msg);
 		tui_msg_count++;
+		pthread_mutex_lock(&tui_lock);
 
-		if (tui_enabled) {
-    			pthread_mutex_lock(&tui_lock);
-tui_redraw();
-pthread_mutex_unlock(&tui_lock);
+		/*if (tui_enabled) {
+    			 // just signal redraw, DO NOT draw here
+    // main TUI loop owns rendering
 			} else {
     				printf("[%s] %s: %s\n", timebuf, msg.username, final_msg);
-}
+}*/
         }
 
 else if (msg.type == SYSTEM) {
@@ -241,15 +253,15 @@ else if (msg.type == SYSTEM) {
          "[SYSTEM] %s",
          msg.message);
 	tui_msg_count++;
-
+	pthread_mutex_lock(&tui_lock);
+/*
 if (tui_enabled) {
-    pthread_mutex_lock(&tui_lock);
-tui_redraw();
-pthread_mutex_unlock(&tui_lock);
+     // just signal redraw, DO NOT draw here
+    // main TUI loop owns rendering
 } else {
     printf("%s[SYSTEM] %s%s\n", COLOR_GRAY, msg.message, COLOR_RESET);
 	fflush(stdout);
-}
+}*/
 }
 
 
@@ -260,14 +272,14 @@ pthread_mutex_unlock(&tui_lock);
          "[DISCONNECT] %s",
          msg.message);
 tui_msg_count++;
-
-if (tui_enabled) {
-    pthread_mutex_lock(&tui_lock);
-tui_redraw();
-pthread_mutex_unlock(&tui_lock);
+pthread_mutex_lock(&tui_lock);
+/*if (tui_enabled) {
+     // just signal redraw, DO NOT draw here
+    // main TUI loop owns rendering
+	
 } else {
     printf("%s[DISCONNECT] %s%s\n", COLOR_RED, msg.message, COLOR_RESET);
-}
+}*/
             fflush(stdout);
             settings.running = false;
             break;
@@ -323,13 +335,7 @@ void graceful_shutdown(int send_logout) {
     settings.running = false;
 }
 
-void enable_raw_mode() {
-    system("stty raw -echo");
-}
 
-void disable_raw_mode() {
-    system("stty sane");
-}
 
 // Clamp scroll value so it never goes out of bounds
 void tui_clamp_scroll() {
@@ -346,30 +352,40 @@ void tui_clamp_scroll() {
 
 
 void tui_redraw() {
-    const int MAX_LINES = 15;
+    int rows = 24, cols = 80;
+    struct winsize ws;
 
-    tui_clamp_scroll();
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) {
+        rows = ws.ws_row;
+        cols = ws.ws_col;
+    }
 
-    printf("\033[2J");   // clear screen
-    printf("\033[H");    // cursor home
+    printf("\033[H\033[J"); // clear screen + home
+
+    // Header
+    printf("\033[7m mycord | ↑↓ scroll | Enter send | Ctrl+C quit \033[0m\n");
+
+    int usable_lines = rows - 3; // header + input + buffer
+    if (usable_lines < 1) usable_lines = 1;
+
+    pthread_mutex_lock(&tui_lock);
 
     int end = tui_msg_count - tui_scroll;
     if (end < 0) end = 0;
 
-    // don't display more than MAX_MESSAGES history in ring
-    int earliest = tui_msg_count - MAX_MESSAGES;
-    if (earliest < 0) earliest = 0;
-
-    int start = end - MAX_LINES;
-    if (start < earliest) start = earliest;
+    int start = end - usable_lines;
+    if (start < 0) start = 0;
 
     for (int i = start; i < end; i++) {
-        printf("\033[K"); // clear line
-        printf("%.120s\n", tui_messages[i % MAX_MESSAGES]);
+        printf("%.*s\n", cols, tui_messages[i % MAX_MESSAGES]);
     }
 
-    printf("\033[K");
-    printf("\n> %.120s", tui_input);
+    pthread_mutex_unlock(&tui_lock);
+
+    // Input line at bottom
+    printf("\033[%d;1H", rows);
+    printf("> %.*s", cols - 2, tui_input);
+
     fflush(stdout);
 }
 
@@ -426,14 +442,17 @@ int main(int argc, char *argv[]) {
     char *line = NULL;
     size_t len = 0;
 
-    //Activates TUI mode
+   /* //Activates TUI mode
     if (tui_enabled) {
-    enable_raw_mode();
+    tui_enable_raw();
+
+
     tui_input_len = 0;
     tui_input[0] = '\0';
-pthread_mutex_lock(&tui_lock);
-tui_redraw();
-pthread_mutex_unlock(&tui_lock);
+    tui_scroll = 0;
+
+    tui_redraw();  // initial draw
+
     while (settings.running) {
         char c;
         if (read(STDIN_FILENO, &c, 1) <= 0)
@@ -454,11 +473,12 @@ pthread_mutex_unlock(&tui_lock);
         }
         else if (c == 27) { // arrow keys
             char seq[2];
-            read(STDIN_FILENO, seq, 2);
-            if (seq[1] == 'A') tui_scroll++;          // up
-            if (seq[1] == 'B' && tui_scroll > 0) tui_scroll--; // down
+            if (read(STDIN_FILENO, seq, 2) == 2) {
+                if (seq[1] == 'A') tui_scroll++;
+                if (seq[1] == 'B' && tui_scroll > 0) tui_scroll--;
+            }
         }
-        else if (tui_input_len < MAX_INPUT - 1) {
+        else if (tui_input_len < MAX_INPUT - 1 && isprint(c)) {
             tui_input[tui_input_len++] = c;
             tui_input[tui_input_len] = '\0';
         }
@@ -466,11 +486,12 @@ pthread_mutex_unlock(&tui_lock);
         tui_redraw();
     }
 
-    disable_raw_mode();
+    tui_disable_raw();
     pthread_join(recv_thread, NULL);
     graceful_shutdown(1);
     return 0;
-}
+} */
+
 
     while (settings.running) {
         ssize_t n = getline(&line, &len, stdin);
