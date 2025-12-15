@@ -20,6 +20,36 @@
 
 
 static struct termios orig_termios;
+static int raw_enabled = 0;
+
+static void tui_restore_terminal(void) {
+    if (raw_enabled) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &orig_termios);
+        raw_enabled = 0;
+        write(STDOUT_FILENO, "\033[?25h", 6);
+    }
+}
+
+static int tui_setup_terminal(void) {
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+        return -1;
+
+    if (tcgetattr(STDIN_FILENO, &orig_termios) < 0)
+        return -1;
+
+    struct termios raw = orig_termios;
+    raw.c_lflag &= ~(ICANON | ECHO);
+    raw.c_cc[VMIN] = 0;
+    raw.c_cc[VTIME] = 1;
+
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) < 0)
+        return -1;
+
+    raw_enabled = 1;
+    write(STDOUT_FILENO, "\033[?25l", 6);
+    atexit(tui_restore_terminal);
+    return 0;
+}
 
 void tui_enable_raw() {
     tcgetattr(STDIN_FILENO, &orig_termios);
@@ -156,9 +186,9 @@ int get_username() {
     return 0;
 }
 
-void handle_signal(int signal) {
-    (void)signal;
-    graceful_shutdown(1);
+void handle_signal(int sig) {
+    (void)sig;
+    settings.running = false;
 }
 
 
